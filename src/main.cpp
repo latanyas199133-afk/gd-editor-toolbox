@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace geode::prelude;
@@ -38,7 +39,15 @@ namespace editor_toolbox {
         ResetScale,
         FlipHorizontal,
         FlipVertical,
-        TriggerGuide
+        TriggerGuide,
+        SnapToGrid,
+        NudgeLeft,
+        NudgeRight,
+        NudgeUp,
+        NudgeDown,
+        LevelObjectCount,
+        GroupInventory,
+        SelectionBounds
     };
 
     struct Tool {
@@ -71,9 +80,9 @@ namespace editor_toolbox {
         {Category::Placement, "Reset Scale", "Reset selected object scales to their default size.", Action::ResetScale},
         {Category::Placement, "Flip Horizontally", "Flip the selected objects horizontally.", Action::FlipHorizontal},
         {Category::Placement, "Flip Vertically", "Flip the selected objects vertically.", Action::FlipVertical},
-        {Category::Placement, "Object Favorites", "Keep frequently used objects in a quick-access list.", Action::Planned},
-        {Category::Placement, "Placement Presets", "Save and reuse editor placement settings.", Action::Planned},
-        {Category::Placement, "Pattern Stamp", "Save a selection and place copies of it elsewhere.", Action::Planned},
+        {Category::Placement, "Snap to Grid", "Snap selected objects to the editor grid.", Action::SnapToGrid},
+        {Category::Placement, "Nudge Left", "Move selected objects one grid cell to the left.", Action::NudgeLeft},
+        {Category::Placement, "Nudge Right", "Move selected objects one grid cell to the right.", Action::NudgeRight},
 
         {Category::Triggers, "Trigger Guide", "Explain common trigger settings in their setup popups.", Action::TriggerGuide},
         {Category::Triggers, "Group ID Finder", "Find and highlight objects that use a chosen Group ID.", Action::Planned},
@@ -97,11 +106,11 @@ namespace editor_toolbox {
         {Category::Visuals, "Section Density Map", "Highlight areas with especially dense decoration.", Action::Planned},
         {Category::Visuals, "Editor Minimap", "Navigate the full level from a compact overview.", Action::Planned},
 
-        {Category::Workflow, "Editor Diagnostics", "Find likely setup issues across the level.", Action::Planned},
-        {Category::Workflow, "Coordinate Jump", "Jump directly to a chosen horizontal level position.", Action::Planned},
-        {Category::Workflow, "Section Bookmarks", "Save named editor positions and jump between them.", Action::Planned},
-        {Category::Workflow, "Section Labels", "Label level regions such as intro, drop, or ending.", Action::Planned},
-        {Category::Workflow, "Autosave Snapshots", "Recover earlier editor snapshots after mistakes.", Action::Planned},
+        {Category::Workflow, "Level Object Count", "Count all objects in the open level.", Action::LevelObjectCount},
+        {Category::Workflow, "Group Inventory", "List Group IDs and how many objects use each one.", Action::GroupInventory},
+        {Category::Workflow, "Selection Bounds", "Show the selected objects' horizontal and vertical bounds.", Action::SelectionBounds},
+        {Category::Placement, "Nudge Up", "Move selected objects one grid cell upward.", Action::NudgeUp},
+        {Category::Placement, "Nudge Down", "Move selected objects one grid cell downward.", Action::NudgeDown},
         {Category::Workflow, "Object Search", "Find objects by type or selected properties.", Action::Planned},
         {Category::Workflow, "Selection Property Editor", "Edit a shared property across selected objects.", Action::Planned},
         {Category::Workflow, "Section Exporter", "Save part of a level for reuse in another level.", Action::Planned},
@@ -176,6 +185,14 @@ namespace editor_toolbox {
             case Action::FlipHorizontal: return "Flip Horizontally";
             case Action::FlipVertical: return "Flip Vertically";
             case Action::TriggerGuide: return "Trigger Guide";
+            case Action::SnapToGrid: return "Snap to Grid";
+            case Action::NudgeLeft: return "Nudge Left";
+            case Action::NudgeRight: return "Nudge Right";
+            case Action::NudgeUp: return "Nudge Up";
+            case Action::NudgeDown: return "Nudge Down";
+            case Action::LevelObjectCount: return "Level Object Count";
+            case Action::GroupInventory: return "Group Inventory";
+            case Action::SelectionBounds: return "Selection Bounds";
             case Action::Planned: return "Planned";
         }
         return "Tool";
@@ -185,6 +202,7 @@ namespace editor_toolbox {
 class $modify(EditorToolboxEditorUI, EditorUI) {
     struct Fields {
         int category = 0;
+        int page = 0;
         std::string searchQuery;
         geode::TextInput* searchInput = nullptr;
     };
@@ -198,10 +216,13 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
         menu->setPosition({42.f, size.height - 42.f});
         menu->setZOrder(10000);
 
-        auto label = CCLabelBMFont::create("TOOLS", "bigFont.fnt");
-        label->setScale(.42f);
+        auto launcher = CCLayerColor::create({45, 122, 171, 245}, 72.f, 24.f);
+        auto label = CCLabelBMFont::create("TOOLBOX", "bigFont.fnt");
+        label->setScale(.29f);
+        label->setPosition({36.f, 12.f});
+        launcher->addChild(label);
         auto button = CCMenuItemSpriteExtra::create(
-            label, this, menu_selector(EditorToolboxEditorUI::openToolbox)
+            launcher, this, menu_selector(EditorToolboxEditorUI::openToolbox)
         );
         button->setID("editor-toolbox-open-button"_spr);
         menu->addChild(button);
@@ -211,6 +232,7 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
 
     void openToolbox(CCObject*) {
         m_fields->category = 0;
+        m_fields->page = 0;
         m_fields->searchQuery.clear();
         refreshToolbox();
     }
@@ -223,64 +245,85 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
         auto size = CCDirector::sharedDirector()->getWinSize();
         auto panel = CCNode::create();
         panel->setID("editor-toolbox-panel"_spr);
-        panel->setPosition({size.width * .5f, size.height * .52f});
+        panel->setPosition({size.width * .5f, size.height * .5f});
         panel->setZOrder(10001);
 
-        auto background = CCLayerColor::create({20, 24, 42, 238}, 390.f, 292.f);
-        background->setPosition({-195.f, -146.f});
+        auto shadow = CCLayerColor::create({0, 0, 0, 125}, 414.f, 324.f);
+        shadow->setPosition({-207.f, -164.f});
+        panel->addChild(shadow);
+        auto background = CCLayerColor::create({22, 27, 45, 250}, 410.f, 320.f);
+        background->setPosition({-205.f, -158.f});
         panel->addChild(background);
+        auto accent = CCLayerColor::create({80, 196, 255, 255}, 410.f, 4.f);
+        accent->setPosition({-205.f, 158.f});
+        panel->addChild(accent);
 
         auto title = CCLabelBMFont::create("EDITOR TOOLBOX", "bigFont.fnt");
-        title->setScale(.52f);
-        title->setPosition({0.f, 126.f});
+        title->setScale(.55f);
+        title->setAnchorPoint({0.f, .5f});
+        title->setPosition({-184.f, 137.f});
+        title->setColor({180, 226, 255});
         panel->addChild(title);
-
-        auto status = CCLabelBMFont::create("18 READY  |  50 TOOLS", "bigFont.fnt");
-        status->setScale(.28f);
-        status->setPosition({0.f, 105.f});
-        panel->addChild(status);
+        auto subtitle = CCLabelBMFont::create("QUICK TOOLS FOR BUILDING BETTER LEVELS", "bigFont.fnt");
+        subtitle->setScale(.24f);
+        subtitle->setAnchorPoint({0.f, .5f});
+        subtitle->setPosition({-184.f, 116.f});
+        subtitle->setColor({158, 177, 205});
+        panel->addChild(subtitle);
 
         auto categoryMenu = CCMenu::create();
-        categoryMenu->setPosition({0.f, 81.f});
+        categoryMenu->setPosition({0.f, 85.f});
         for (int i = 0; i < 5; ++i) {
+            auto selected = i == m_fields->category;
+            auto tile = CCLayerColor::create(
+                selected ? ccColor4B{55, 116, 166, 255} : ccColor4B{38, 48, 69, 255},
+                72.f, 23.f
+            );
             auto text = CCLabelBMFont::create(editor_toolbox::CATEGORY_NAMES[i], "bigFont.fnt");
-            text->setScale(.25f);
+            text->setScale(.235f);
+            text->setPosition({36.f, 11.5f});
+            text->setColor(selected ? ccColor3B{240, 249, 255} : ccColor3B{184, 197, 216});
+            tile->addChild(text);
             auto item = CCMenuItemSpriteExtra::create(
-                text, this, menu_selector(EditorToolboxEditorUI::selectCategory)
+                tile, this, menu_selector(EditorToolboxEditorUI::selectCategory)
             );
             item->setTag(i);
-            item->setPosition({-145.f + i * 72.f, 0.f});
+            item->setPosition({-157.f + i * 78.f, 0.f});
             categoryMenu->addChild(item);
         }
         panel->addChild(categoryMenu);
 
-        m_fields->searchInput = geode::TextInput::create(185.f, "Search this category");
+        auto searchBack = CCLayerColor::create({34, 42, 60, 255}, 294.f, 28.f);
+        searchBack->setPosition({-184.f, 42.f});
+        panel->addChild(searchBack);
+        m_fields->searchInput = geode::TextInput::create(246.f, "Search tools in this category");
         m_fields->searchInput->setID("editor-toolbox-search-input"_spr);
         m_fields->searchInput->setCommonFilter(geode::CommonFilter::Any);
         m_fields->searchInput->setMaxCharCount(32);
-        m_fields->searchInput->setPosition({-43.f, 55.f});
+        m_fields->searchInput->setPosition({-55.f, 56.f});
         panel->addChild(m_fields->searchInput);
-
         auto searchMenu = CCMenu::create();
-        searchMenu->setPosition({0.f, 55.f});
-        auto findLabel = CCLabelBMFont::create("FIND", "bigFont.fnt");
-        findLabel->setScale(.32f);
+        searchMenu->setPosition({157.f, 56.f});
+        auto searchTile = CCLayerColor::create({58, 143, 191, 255}, 52.f, 26.f);
+        auto findLabel = CCLabelBMFont::create("SEARCH", "bigFont.fnt");
+        findLabel->setScale(.23f);
+        findLabel->setPosition({26.f, 13.f});
+        searchTile->addChild(findLabel);
         auto findButton = CCMenuItemSpriteExtra::create(
-            findLabel, this, menu_selector(EditorToolboxEditorUI::applySearch)
+            searchTile, this, menu_selector(EditorToolboxEditorUI::applySearch)
         );
-        findButton->setPosition({75.f, 0.f});
         searchMenu->addChild(findButton);
         panel->addChild(searchMenu);
 
-        auto toolMenu = CCMenu::create();
-        toolMenu->setPosition({0.f, 0.f});
         auto query = m_fields->searchQuery;
         std::transform(query.begin(), query.end(), query.begin(),
             [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         std::vector<int> matches;
+        int readyCount = 0;
         for (int i = 0; i < static_cast<int>(editor_toolbox::TOOLS.size()); ++i) {
             auto const& tool = editor_toolbox::getTool(i);
             if (editor_toolbox::categoryIndex(tool.category) != m_fields->category) continue;
+            if (tool.action != editor_toolbox::Action::Planned) ++readyCount;
             auto name = std::string(tool.name);
             std::transform(name.begin(), name.end(), name.begin(),
                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
@@ -289,35 +332,75 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
             }
         }
 
-        for (int slot = 0; slot < 10 && slot < static_cast<int>(matches.size()); ++slot) {
-            int toolIndex = matches[slot];
+        constexpr int TOOLS_PER_PAGE = 8;
+        int pageCount = std::max(1, static_cast<int>((matches.size() + TOOLS_PER_PAGE - 1) / TOOLS_PER_PAGE));
+        m_fields->page = std::clamp(m_fields->page, 0, pageCount - 1);
+        auto summary = CCLabelBMFont::create(
+            fmt::format("{} TOOLS  |  {} READY", matches.size(), readyCount).c_str(),
+            "bigFont.fnt"
+        );
+        summary->setScale(.25f);
+        summary->setAnchorPoint({0.f, .5f});
+        summary->setPosition({-184.f, 27.f});
+        summary->setColor({163, 183, 210});
+        panel->addChild(summary);
+
+        auto toolMenu = CCMenu::create();
+        toolMenu->setPosition({0.f, 0.f});
+        int firstTool = m_fields->page * TOOLS_PER_PAGE;
+        for (int slot = 0; slot < TOOLS_PER_PAGE && firstTool + slot < static_cast<int>(matches.size()); ++slot) {
+            int toolIndex = matches[firstTool + slot];
             auto const& tool = editor_toolbox::getTool(toolIndex);
-            auto text = fmt::format("{} {}", tool.action == editor_toolbox::Action::Planned ? "..." : ">", tool.name);
-            auto label = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
-            label->setScale(.30f);
+            bool ready = tool.action != editor_toolbox::Action::Planned;
+            auto tile = CCLayerColor::create(
+                ready ? ccColor4B{38, 53, 71, 255} : ccColor4B{31, 39, 55, 255},
+                184.f, 34.f
+            );
+            auto marker = CCLayerColor::create(
+                ready ? ccColor4B{73, 208, 164, 255} : ccColor4B{96, 108, 128, 255},
+                3.f, 34.f
+            );
+            tile->addChild(marker);
+            auto label = CCLabelBMFont::create(tool.name, "bigFont.fnt");
+            label->setScale(.285f);
+            label->setAnchorPoint({0.f, .5f});
+            label->setPosition({10.f, 17.f});
+            label->setColor(ready ? ccColor3B{238, 245, 255} : ccColor3B{172, 183, 199});
+            tile->addChild(label);
+            auto badge = CCLabelBMFont::create(ready ? "READY" : "SOON", "bigFont.fnt");
+            badge->setScale(.19f);
+            badge->setAnchorPoint({1.f, .5f});
+            badge->setPosition({176.f, 17.f});
+            badge->setColor(ready ? ccColor3B{109, 230, 185} : ccColor3B{144, 156, 176});
+            tile->addChild(badge);
             auto item = CCMenuItemSpriteExtra::create(
-                label, this, menu_selector(EditorToolboxEditorUI::selectTool)
+                tile, this, menu_selector(EditorToolboxEditorUI::selectTool)
             );
             item->setTag(toolIndex);
             item->setPosition({
-                slot % 2 == 0 ? -91.f : 91.f,
-                24.f - (slot / 2) * 25.f
+                slot % 2 == 0 ? -96.f : 96.f,
+                8.f - (slot / 2) * 38.f
             });
             toolMenu->addChild(item);
         }
         panel->addChild(toolMenu);
 
         auto footer = CCMenu::create();
-        footer->setPosition({0.f, -123.f});
-        auto addFooter = [this, footer](char const* text, SEL_MenuHandler callback, float x) {
+        footer->setPosition({0.f, -143.f});
+        auto addFooter = [this, footer](char const* text, SEL_MenuHandler callback, int tag, float x) {
             auto label = CCLabelBMFont::create(text, "bigFont.fnt");
-            label->setScale(.34f);
+            label->setScale(.27f);
             auto item = CCMenuItemSpriteExtra::create(label, this, callback);
+            item->setTag(tag);
             item->setPosition({x, 0.f});
             footer->addChild(item);
         };
-        addFooter("CLEAR SEARCH", menu_selector(EditorToolboxEditorUI::clearSearch), -62.f);
-        addFooter("CLOSE", menu_selector(EditorToolboxEditorUI::closeToolbox), 122.f);
+        addFooter("<", menu_selector(EditorToolboxEditorUI::changePage), -1, -82.f);
+        addFooter(fmt::format("{}/{}", m_fields->page + 1, pageCount).c_str(),
+            menu_selector(EditorToolboxEditorUI::changePage), 0, -45.f);
+        addFooter("CLEAR SEARCH", menu_selector(EditorToolboxEditorUI::clearSearch), 0, 31.f);
+        addFooter(">", menu_selector(EditorToolboxEditorUI::changePage), 1, 82.f);
+        addFooter("CLOSE", menu_selector(EditorToolboxEditorUI::closeToolbox), 0, 167.f);
         panel->addChild(footer);
 
         this->addChild(panel, 10001);
@@ -325,6 +408,7 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
 
     void selectCategory(CCObject* sender) {
         m_fields->category = sender->getTag();
+        m_fields->page = 0;
         m_fields->searchQuery.clear();
         refreshToolbox();
     }
@@ -332,11 +416,18 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
     void applySearch(CCObject*) {
         if (!m_fields->searchInput) return;
         m_fields->searchQuery = m_fields->searchInput->getString().c_str();
+        m_fields->page = 0;
+        refreshToolbox();
+    }
+
+    void changePage(CCObject* sender) {
+        m_fields->page += sender->getTag();
         refreshToolbox();
     }
 
     void clearSearch(CCObject*) {
         m_fields->searchQuery.clear();
+        m_fields->page = 0;
         refreshToolbox();
     }
 
@@ -379,6 +470,69 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
             )->show();
             return;
         }
+        if (action == editor_toolbox::Action::LevelObjectCount) {
+            auto allObjects = m_editorLayer->getAllObjects();
+            FLAlertLayer::create(
+                "LEVEL OBJECT COUNT",
+                fmt::format("This level contains {} objects.", allObjects ? allObjects->count() : 0),
+                "OK"
+            )->show();
+            return;
+        }
+        if (action == editor_toolbox::Action::GroupInventory) {
+            std::unordered_map<int, int> groupCounts;
+            auto allObjects = m_editorLayer->getAllObjects();
+            if (allObjects) {
+                for (unsigned int i = 0; i < allObjects->count(); ++i) {
+                    auto object = typeinfo_cast<GameObject*>(allObjects->objectAtIndex(i));
+                    if (!object || !object->m_groups) continue;
+                    for (int groupIndex = 0; groupIndex < object->m_groupCount; ++groupIndex) {
+                        int groupID = (*object->m_groups)[groupIndex];
+                        if (groupID > 0) ++groupCounts[groupID];
+                    }
+                }
+            }
+            std::vector<std::pair<int, int>> groups(groupCounts.begin(), groupCounts.end());
+            std::sort(groups.begin(), groups.end(), [](auto const& a, auto const& b) {
+                return a.first < b.first;
+            });
+            std::string report = fmt::format("{} Group ID(s) are assigned to objects.\n\n",
+                groups.size());
+            int shown = 0;
+            for (auto const& [groupID, count] : groups) {
+                if (shown == 18) {
+                    report += "\nMore groups omitted.";
+                    break;
+                }
+                report += fmt::format("Group {}: {} object(s)\n", groupID, count);
+                ++shown;
+            }
+            if (groups.empty()) report += "No Group IDs are assigned to objects.";
+            FLAlertLayer::create("GROUP INVENTORY", report, "OK")->show();
+            return;
+        }
+        if (action == editor_toolbox::Action::SelectionBounds) {
+            if (objects.empty()) {
+                FLAlertLayer::create("SELECTION BOUNDS", "Select one or more objects first.", "OK")->show();
+                return;
+            }
+            float minX = objects.front()->getPositionX();
+            float maxX = minX;
+            float minY = objects.front()->getPositionY();
+            float maxY = minY;
+            for (auto object : objects) {
+                minX = std::min(minX, object->getPositionX());
+                maxX = std::max(maxX, object->getPositionX());
+                minY = std::min(minY, object->getPositionY());
+                maxY = std::max(maxY, object->getPositionY());
+            }
+            FLAlertLayer::create(
+                "SELECTION BOUNDS",
+                fmt::format("X: {} to {}\nY: {} to {}", minX, maxX, minY, maxY),
+                "OK"
+            )->show();
+            return;
+        }
         if (objects.empty()) {
             FLAlertLayer::create("EDITOR TOOLBOX", "Select at least one object first.", "OK")->show();
             return;
@@ -402,7 +556,7 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
             case editor_toolbox::Action::AlignRight: {
                 float x = action == editor_toolbox::Action::AlignLeft ? minX :
                     action == editor_toolbox::Action::AlignRight ? maxX : (minX + maxX) * .5f;
-                for (auto object : objects) object->setPositionX(x);
+                for (auto object : objects) this->moveObject(object, {x - object->getPositionX(), 0.f});
                 break;
             }
             case editor_toolbox::Action::AlignBottom:
@@ -410,7 +564,7 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
             case editor_toolbox::Action::AlignTop: {
                 float y = action == editor_toolbox::Action::AlignBottom ? minY :
                     action == editor_toolbox::Action::AlignTop ? maxY : (minY + maxY) * .5f;
-                for (auto object : objects) object->setPositionY(y);
+                for (auto object : objects) this->moveObject(object, {0.f, y - object->getPositionY()});
                 break;
             }
             case editor_toolbox::Action::DistributeHorizontal:
@@ -428,8 +582,12 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
                 float high = horizontal ? maxX : maxY;
                 float step = (high - low) / static_cast<float>(objects.size() - 1);
                 for (size_t i = 1; i + 1 < objects.size(); ++i) {
-                    if (horizontal) objects[i]->setPositionX(low + step * static_cast<float>(i));
-                    else objects[i]->setPositionY(low + step * static_cast<float>(i));
+                    auto object = objects[i];
+                    if (horizontal) {
+                        this->moveObject(object, {low + step * static_cast<float>(i) - object->getPositionX(), 0.f});
+                    } else {
+                        this->moveObject(object, {0.f, low + step * static_cast<float>(i) - object->getPositionY()});
+                    }
                 }
                 break;
             }
@@ -437,26 +595,53 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
                 for (auto object : objects) object->setRotation(0.f);
                 break;
             case editor_toolbox::Action::RotateClockwise:
-                for (auto object : objects) object->setRotation(object->getRotation() + 90.f);
+            case editor_toolbox::Action::RotateCounterclockwise: {
+                auto selection = this->getSelectedObjects();
+                auto pivot = this->getGroupCenter(selection, true);
+                float angle = action == editor_toolbox::Action::RotateClockwise ? 90.f : -90.f;
+                this->rotateObjects(selection, angle, pivot);
                 break;
-            case editor_toolbox::Action::RotateCounterclockwise:
-                for (auto object : objects) object->setRotation(object->getRotation() - 90.f);
-                break;
+            }
             case editor_toolbox::Action::ScaleUp:
-                for (auto object : objects) object->setScale(object->getScale() * 1.1f);
+            case editor_toolbox::Action::ScaleDown: {
+                auto selection = this->getSelectedObjects();
+                auto pivot = this->getGroupCenter(selection, true);
+                float factor = action == editor_toolbox::Action::ScaleUp ? 1.1f : .9f;
+                this->scaleObjects(selection, factor, factor, pivot, ObjectScaleType::XY, false);
                 break;
-            case editor_toolbox::Action::ScaleDown:
-                for (auto object : objects) object->setScale(object->getScale() / 1.1f);
-                break;
+            }
             case editor_toolbox::Action::ResetScale:
                 for (auto object : objects) object->setScale(1.f);
                 break;
             case editor_toolbox::Action::FlipHorizontal:
-                for (auto object : objects) object->setFlipX(!object->isFlipX());
+                this->flipObjectsX(this->getSelectedObjects());
                 break;
             case editor_toolbox::Action::FlipVertical:
-                for (auto object : objects) object->setFlipY(!object->isFlipY());
+                this->flipObjectsY(this->getSelectedObjects());
                 break;
+            case editor_toolbox::Action::SnapToGrid:
+                for (auto object : objects) {
+                    auto target = this->getGridSnappedPos(object->getPosition());
+                    this->moveObject(object, target - object->getPosition());
+                }
+                break;
+            case editor_toolbox::Action::NudgeLeft:
+            case editor_toolbox::Action::NudgeRight:
+            case editor_toolbox::Action::NudgeUp:
+            case editor_toolbox::Action::NudgeDown: {
+                cocos2d::CCPoint offset = action == editor_toolbox::Action::NudgeLeft ? cocos2d::CCPoint{-30.f, 0.f} :
+                    action == editor_toolbox::Action::NudgeRight ? cocos2d::CCPoint{30.f, 0.f} :
+                    action == editor_toolbox::Action::NudgeUp ? cocos2d::CCPoint{0.f, 30.f} :
+                    cocos2d::CCPoint{0.f, -30.f};
+                for (auto object : objects) {
+                    auto target = this->getGridSnappedPos(object->getPosition() + offset);
+                    this->moveObject(object, target - object->getPosition());
+                }
+                break;
+            }
+            case editor_toolbox::Action::LevelObjectCount:
+            case editor_toolbox::Action::GroupInventory:
+            case editor_toolbox::Action::SelectionBounds:
             case editor_toolbox::Action::TriggerGuide:
                 break;
             case editor_toolbox::Action::Planned:
