@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <string>
 #include <system_error>
@@ -59,7 +60,8 @@ namespace editor_toolbox {
         BuildSpikeRun,
         BuildTunnel,
         GroupFinder,
-        ObjectTypeInventory
+        ObjectTypeInventory,
+        MiniMap
     };
 
     struct Tool {
@@ -120,7 +122,7 @@ namespace editor_toolbox {
         {Category::Visuals, "Color Channel Preview", "Preview a selected color channel across the level.", Action::Planned},
         {Category::Visuals, "Low Detail Preview", "Preview the level with low-detail settings enabled.", Action::Planned},
         {Category::Visuals, "Section Density Map", "Highlight areas with especially dense decoration.", Action::Planned},
-        {Category::Visuals, "Editor Minimap", "Navigate the full level from a compact overview.", Action::Planned},
+        {Category::Visuals, "Editor Minimap", "Navigate the full level from a compact overview.", Action::MiniMap},
 
         {Category::Workflow, "Level Object Count", "Count all objects in the open level.", Action::LevelObjectCount},
         {Category::Triggers, "Group Inventory", "List Group IDs and how many objects use each one.", Action::GroupInventory},
@@ -220,6 +222,7 @@ namespace editor_toolbox {
             case Action::BuildTunnel: return "Build Tunnel";
             case Action::GroupFinder: return "Group ID Finder";
             case Action::ObjectTypeInventory: return "Object Type Inventory";
+            case Action::MiniMap: return "Editor Minimap";
             case Action::Planned: return "Planned";
         }
         return "Tool";
@@ -233,6 +236,10 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
         std::string searchQuery;
         geode::TextInput* searchInput = nullptr;
         geode::TextInput* groupSearchInput = nullptr;
+        float mapMinX = 0.f;
+        float mapMaxX = 0.f;
+        float mapMinY = 0.f;
+        float mapMaxY = 0.f;
     };
 
     bool init(LevelEditorLayer* layer) {
@@ -459,6 +466,193 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
         refreshToolbox();
     }
 
+    void openMiniMap() {
+        closeMiniMap(nullptr);
+        auto allObjects = m_editorLayer->getAllObjects();
+        if (!allObjects || allObjects->count() == 0) {
+            FLAlertLayer::create("EDITOR MINIMAP", "This level has no objects to display yet.", "OK")->show();
+            return;
+        }
+
+        bool hasObject = false;
+        for (unsigned int i = 0; i < allObjects->count(); ++i) {
+            auto object = typeinfo_cast<GameObject*>(allObjects->objectAtIndex(i));
+            if (!object) continue;
+            auto position = object->getPosition();
+            if (!hasObject) {
+                m_fields->mapMinX = m_fields->mapMaxX = position.x;
+                m_fields->mapMinY = m_fields->mapMaxY = position.y;
+                hasObject = true;
+            } else {
+                m_fields->mapMinX = std::min(m_fields->mapMinX, position.x);
+                m_fields->mapMaxX = std::max(m_fields->mapMaxX, position.x);
+                m_fields->mapMinY = std::min(m_fields->mapMinY, position.y);
+                m_fields->mapMaxY = std::max(m_fields->mapMaxY, position.y);
+            }
+        }
+        if (!hasObject) {
+            FLAlertLayer::create("EDITOR MINIMAP", "No editor objects could be mapped.", "OK")->show();
+            return;
+        }
+        if (m_fields->mapMaxX - m_fields->mapMinX < 1.f) {
+            m_fields->mapMinX -= .5f;
+            m_fields->mapMaxX += .5f;
+        }
+        if (m_fields->mapMaxY - m_fields->mapMinY < 1.f) {
+            m_fields->mapMinY -= .5f;
+            m_fields->mapMaxY += .5f;
+        }
+
+        auto size = CCDirector::sharedDirector()->getWinSize();
+        auto panel = CCNode::create();
+        panel->setID("editor-toolbox-minimap"_spr);
+        panel->setPosition({size.width * .5f, size.height * .5f});
+        panel->setZOrder(10002);
+
+        auto shadow = CCLayerColor::create({0, 0, 0, 125}, 360.f, 240.f);
+        shadow->setPosition({-180.f, -122.f});
+        panel->addChild(shadow);
+        auto background = CCLayerColor::create({22, 27, 45, 250}, 356.f, 236.f);
+        background->setPosition({-178.f, -118.f});
+        panel->addChild(background);
+        auto accent = CCLayerColor::create({80, 196, 255, 255}, 356.f, 4.f);
+        accent->setPosition({-178.f, 118.f});
+        panel->addChild(accent);
+
+        auto title = CCLabelBMFont::create("LEVEL MINIMAP", "bigFont.fnt");
+        title->setScale(.5f);
+        title->setAnchorPoint({0.f, .5f});
+        title->setPosition({-158.f, 94.f});
+        title->setColor({180, 226, 255});
+        panel->addChild(title);
+        auto stats = CCLabelBMFont::create(
+            fmt::format("{} OBJECTS  |  CLICK A REGION TO JUMP", allObjects->count()).c_str(),
+            "bigFont.fnt"
+        );
+        stats->setScale(.23f);
+        stats->setAnchorPoint({0.f, .5f});
+        stats->setPosition({-158.f, 73.f});
+        stats->setColor({164, 184, 209});
+        panel->addChild(stats);
+
+        constexpr float MAP_WIDTH = 300.f;
+        constexpr float MAP_HEIGHT = 104.f;
+        constexpr float MAP_LEFT = -150.f;
+        constexpr float MAP_BOTTOM = -54.f;
+        float rangeX = std::max(1.f, m_fields->mapMaxX - m_fields->mapMinX);
+        float rangeY = std::max(1.f, m_fields->mapMaxY - m_fields->mapMinY);
+        auto map = CCLayerColor::create({13, 19, 32, 255}, MAP_WIDTH, MAP_HEIGHT);
+        map->setPosition({MAP_LEFT, MAP_BOTTOM});
+        panel->addChild(map);
+
+        auto visible = CCDirector::sharedDirector()->getWinSize();
+        auto viewA = m_editorLayer->convertToNodeSpace({0.f, 0.f});
+        auto viewB = m_editorLayer->convertToNodeSpace({visible.width, visible.height});
+        float viewMinX = std::clamp(std::min(viewA.x, viewB.x), m_fields->mapMinX, m_fields->mapMaxX);
+        float viewMaxX = std::clamp(std::max(viewA.x, viewB.x), m_fields->mapMinX, m_fields->mapMaxX);
+        float viewMinY = std::clamp(std::min(viewA.y, viewB.y), m_fields->mapMinY, m_fields->mapMaxY);
+        float viewMaxY = std::clamp(std::max(viewA.y, viewB.y), m_fields->mapMinY, m_fields->mapMaxY);
+        auto viewport = CCLayerColor::create(
+            {65, 176, 229, 65},
+            std::max(2.f, (viewMaxX - viewMinX) / rangeX * MAP_WIDTH),
+            std::max(2.f, (viewMaxY - viewMinY) / rangeY * MAP_HEIGHT)
+        );
+        viewport->setPosition({
+            (viewMinX - m_fields->mapMinX) / rangeX * MAP_WIDTH,
+            (viewMinY - m_fields->mapMinY) / rangeY * MAP_HEIGHT
+        });
+        map->addChild(viewport);
+
+        unsigned int stride = std::max(1u, allObjects->count() / 1200u);
+        for (unsigned int i = 0; i < allObjects->count(); i += stride) {
+            auto object = typeinfo_cast<GameObject*>(allObjects->objectAtIndex(i));
+            if (!object) continue;
+            auto position = object->getPosition();
+            ccColor4B color = object->m_isTrigger ? ccColor4B{86, 222, 164, 255} :
+                object->m_objectID == 8 ? ccColor4B{255, 103, 113, 255} :
+                ccColor4B{129, 173, 222, 255};
+            auto dot = CCLayerColor::create(color, 3.f, 3.f);
+            dot->setPosition({
+                MAP_LEFT + (position.x - m_fields->mapMinX) / rangeX * MAP_WIDTH - 1.5f,
+                MAP_BOTTOM + (position.y - m_fields->mapMinY) / rangeY * MAP_HEIGHT - 1.5f
+            });
+            panel->addChild(dot);
+        }
+
+        auto mapMenu = CCMenu::create();
+        mapMenu->setPosition({0.f, MAP_BOTTOM + MAP_HEIGHT * .5f});
+        constexpr int COLUMNS = 8;
+        constexpr int ROWS = 4;
+        float cellWidth = MAP_WIDTH / COLUMNS;
+        float cellHeight = MAP_HEIGHT / ROWS;
+        for (int row = 0; row < ROWS; ++row) {
+            for (int column = 0; column < COLUMNS; ++column) {
+                auto tile = CCLayerColor::create({50, 105, 145, 35}, cellWidth, cellHeight);
+                auto button = CCMenuItemSpriteExtra::create(
+                    tile, this, menu_selector(EditorToolboxEditorUI::jumpToMinimapCell)
+                );
+                button->setTag(row * COLUMNS + column);
+                button->setPosition({
+                    -MAP_WIDTH * .5f + cellWidth * (column + .5f),
+                    MAP_HEIGHT * .5f - cellHeight * (row + .5f)
+                });
+                mapMenu->addChild(button);
+            }
+        }
+        panel->addChild(mapMenu);
+
+        auto footer = CCMenu::create();
+        footer->setPosition({0.f, -88.f});
+        auto closeLabel = CCLabelBMFont::create("CLOSE", "bigFont.fnt");
+        closeLabel->setScale(.32f);
+        auto closeButton = CCMenuItemSpriteExtra::create(
+            closeLabel, this, menu_selector(EditorToolboxEditorUI::closeMiniMap)
+        );
+        footer->addChild(closeButton);
+        panel->addChild(footer);
+
+        this->addChild(panel, 10002);
+    }
+
+    void jumpToMinimapCell(CCObject* sender) {
+        auto allObjects = m_editorLayer->getAllObjects();
+        if (!allObjects || allObjects->count() == 0) {
+            FLAlertLayer::create("EDITOR MINIMAP", "No objects are available to navigate to.", "OK")->show();
+            return;
+        }
+
+        constexpr int COLUMNS = 8;
+        constexpr int ROWS = 4;
+        int column = sender->getTag() % COLUMNS;
+        int row = sender->getTag() / COLUMNS;
+        float targetX = m_fields->mapMinX +
+            (column + .5f) / COLUMNS * (m_fields->mapMaxX - m_fields->mapMinX);
+        float targetY = m_fields->mapMaxY -
+            (row + .5f) / ROWS * (m_fields->mapMaxY - m_fields->mapMinY);
+
+        GameObject* nearest = nullptr;
+        float nearestDistance = std::numeric_limits<float>::max();
+        for (unsigned int i = 0; i < allObjects->count(); ++i) {
+            auto object = typeinfo_cast<GameObject*>(allObjects->objectAtIndex(i));
+            if (!object) continue;
+            auto position = object->getPosition();
+            float dx = position.x - targetX;
+            float dy = position.y - targetY;
+            float distance = dx * dx + dy * dy;
+            if (distance < nearestDistance) {
+                nearest = object;
+                nearestDistance = distance;
+            }
+        }
+        if (nearest) this->centerCameraOnObject(nearest);
+    }
+
+    void closeMiniMap(CCObject*) {
+        if (auto panel = this->getChildByID("editor-toolbox-minimap"_spr)) {
+            panel->removeFromParent();
+        }
+    }
+
     void openGroupFinder() {
         closeGroupFinder(nullptr);
         auto size = CCDirector::sharedDirector()->getWinSize();
@@ -579,6 +773,11 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
         auto const& tool = editor_toolbox::getTool(index);
         if (tool.action == editor_toolbox::Action::GroupFinder) {
             openGroupFinder();
+            return;
+        }
+        if (tool.action == editor_toolbox::Action::MiniMap) {
+            closeToolbox(nullptr);
+            openMiniMap();
             return;
         }
         if (tool.action == editor_toolbox::Action::TriggerGuide) {
@@ -893,6 +1092,7 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
             case editor_toolbox::Action::ColorChannelAudit:
             case editor_toolbox::Action::ObjectTypeInventory:
             case editor_toolbox::Action::GroupFinder:
+            case editor_toolbox::Action::MiniMap:
             case editor_toolbox::Action::SelectionBounds:
             case editor_toolbox::Action::TriggerGuide:
             case editor_toolbox::Action::BuildPlatform:
@@ -973,5 +1173,5 @@ class $modify(EditorToolboxTriggerPopup, SetupTriggerPopup) {
 };
 
 $on_mod(Loaded) {
-    log::info("Editor Toolbox v0.4.0 loaded with {} catalog tools.", editor_toolbox::TOOLS.size());
+    log::info("Editor Toolbox v0.5.0 loaded with {} catalog tools.", editor_toolbox::TOOLS.size());
 }
