@@ -4,10 +4,12 @@
 #include <Geode/ui/TextInput.hpp>
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <set>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -55,7 +57,9 @@ namespace editor_toolbox {
         BuildPlatform,
         BuildStairs,
         BuildSpikeRun,
-        BuildTunnel
+        BuildTunnel,
+        GroupFinder,
+        ObjectTypeInventory
     };
 
     struct Tool {
@@ -97,7 +101,7 @@ namespace editor_toolbox {
         {Category::Placement, "Build Tunnel", "Place a short tunnel pattern near the current editor view.", Action::BuildTunnel},
 
         {Category::Triggers, "Trigger Guide", "Explain common trigger settings in their setup popups.", Action::TriggerGuide},
-        {Category::Triggers, "Group ID Finder", "Find and highlight objects that use a chosen Group ID.", Action::Planned},
+        {Category::Triggers, "Group ID Finder", "Find and select objects that use a chosen Group ID.", Action::GroupFinder},
         {Category::Triggers, "Group Names", "Assign readable names to Group IDs.", Action::Planned},
         {Category::Triggers, "Group Usage Audit", "Find trigger target groups with no objects assigned to them.", Action::GroupAudit},
         {Category::Triggers, "Trigger Chain Map", "Show which trigger groups activate other trigger groups.", Action::Planned},
@@ -127,7 +131,7 @@ namespace editor_toolbox {
         {Category::Workflow, "Selection Property Editor", "Edit a shared property across selected objects.", Action::Planned},
         {Category::Workflow, "Section Exporter", "Save part of a level for reuse in another level.", Action::Planned},
         {Category::Workflow, "Playtest Path Overlay", "Show the player's path from the latest test run.", Action::Planned},
-        {Category::Workflow, "Decoration Budget", "Estimate decoration density and optimization needs.", Action::Planned},
+        {Category::Workflow, "Object Type Inventory", "Count objects by their Geometry Dash object ID.", Action::ObjectTypeInventory},
     }};
 
     struct TriggerHelp {
@@ -214,6 +218,8 @@ namespace editor_toolbox {
             case Action::BuildStairs: return "Build Stairs";
             case Action::BuildSpikeRun: return "Build Spike Run";
             case Action::BuildTunnel: return "Build Tunnel";
+            case Action::GroupFinder: return "Group ID Finder";
+            case Action::ObjectTypeInventory: return "Object Type Inventory";
             case Action::Planned: return "Planned";
         }
         return "Tool";
@@ -226,6 +232,7 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
         int page = 0;
         std::string searchQuery;
         geode::TextInput* searchInput = nullptr;
+        geode::TextInput* groupSearchInput = nullptr;
     };
 
     bool init(LevelEditorLayer* layer) {
@@ -452,6 +459,115 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
         refreshToolbox();
     }
 
+    void openGroupFinder() {
+        closeGroupFinder(nullptr);
+        auto size = CCDirector::sharedDirector()->getWinSize();
+        auto panel = CCNode::create();
+        panel->setID("editor-toolbox-group-finder"_spr);
+        panel->setPosition({size.width * .5f, size.height * .5f});
+        panel->setZOrder(10002);
+
+        auto backdrop = CCLayerColor::create({0, 0, 0, 150}, size.width, size.height);
+        backdrop->setPosition({-size.width * .5f, -size.height * .5f});
+        panel->addChild(backdrop);
+        auto box = CCLayerColor::create({28, 35, 54, 255}, 290.f, 150.f);
+        box->setPosition({-145.f, -75.f});
+        panel->addChild(box);
+        auto accent = CCLayerColor::create({80, 196, 255, 255}, 290.f, 3.f);
+        accent->setPosition({-145.f, 75.f});
+        panel->addChild(accent);
+
+        auto title = CCLabelBMFont::create("FIND A GROUP", "bigFont.fnt");
+        title->setScale(.48f);
+        title->setPosition({0.f, 48.f});
+        title->setColor({180, 226, 255});
+        panel->addChild(title);
+        auto hint = CCLabelBMFont::create("Enter a Group ID to select its objects.", "bigFont.fnt");
+        hint->setScale(.28f);
+        hint->setPosition({0.f, 24.f});
+        hint->setColor({184, 197, 216});
+        panel->addChild(hint);
+
+        m_fields->groupSearchInput = geode::TextInput::create(140.f, "Group ID");
+        m_fields->groupSearchInput->setID("editor-toolbox-group-input"_spr);
+        m_fields->groupSearchInput->setCommonFilter(geode::CommonFilter::Any);
+        m_fields->groupSearchInput->setMaxCharCount(6);
+        m_fields->groupSearchInput->setPosition({0.f, -5.f});
+        panel->addChild(m_fields->groupSearchInput);
+
+        auto buttons = CCMenu::create();
+        buttons->setPosition({0.f, -48.f});
+        auto addButton = [this, buttons](char const* text, SEL_MenuHandler callback, float x) {
+            auto label = CCLabelBMFont::create(text, "bigFont.fnt");
+            label->setScale(.34f);
+            auto button = CCMenuItemSpriteExtra::create(label, this, callback);
+            button->setPosition({x, 0.f});
+            buttons->addChild(button);
+        };
+        addButton("FIND", menu_selector(EditorToolboxEditorUI::searchGroup), -54.f);
+        addButton("CANCEL", menu_selector(EditorToolboxEditorUI::closeGroupFinder), 54.f);
+        panel->addChild(buttons);
+
+        this->addChild(panel, 10002);
+        m_fields->groupSearchInput->focus();
+    }
+
+    void closeGroupFinder(CCObject*) {
+        if (m_fields->groupSearchInput) {
+            m_fields->groupSearchInput->defocus();
+            m_fields->groupSearchInput = nullptr;
+        }
+        if (auto panel = this->getChildByID("editor-toolbox-group-finder"_spr)) {
+            panel->removeFromParent();
+        }
+    }
+
+    void searchGroup(CCObject*) {
+        if (!m_fields->groupSearchInput) return;
+        auto input = m_fields->groupSearchInput->getString();
+        std::string text = input.c_str();
+        closeGroupFinder(nullptr);
+
+        int groupID = 0;
+        auto result = std::from_chars(text.data(), text.data() + text.size(), groupID);
+        if (text.empty() || result.ec != std::errc{} ||
+            result.ptr != text.data() + text.size() || groupID <= 0) {
+            FLAlertLayer::create("GROUP ID FINDER", "Enter a positive whole-number Group ID.", "OK")->show();
+            return;
+        }
+
+        auto matches = CCArray::create();
+        auto allObjects = m_editorLayer->getAllObjects();
+        if (allObjects) {
+            for (unsigned int i = 0; i < allObjects->count(); ++i) {
+                auto object = typeinfo_cast<GameObject*>(allObjects->objectAtIndex(i));
+                if (!object || !object->m_groups) continue;
+                for (int groupIndex = 0; groupIndex < object->m_groupCount; ++groupIndex) {
+                    if ((*object->m_groups)[groupIndex] == groupID) {
+                        matches->addObject(object);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (matches->count() == 0) {
+            FLAlertLayer::create(
+                "GROUP ID FINDER",
+                fmt::format("No objects use Group ID {}.", groupID),
+                "OK"
+            )->show();
+            return;
+        }
+        this->changeSelectedObjects(matches, false);
+        this->centerCameraOnObject(static_cast<GameObject*>(matches->objectAtIndex(0)));
+        FLAlertLayer::create(
+            "GROUP ID FINDER",
+            fmt::format("Selected {} object(s) using Group ID {}.", matches->count(), groupID),
+            "OK"
+        )->show();
+    }
+
     void closeToolbox(CCObject*) {
         if (auto panel = this->getChildByID("editor-toolbox-panel"_spr)) {
             panel->removeFromParent();
@@ -461,6 +577,10 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
     void selectTool(CCObject* sender) {
         int index = sender->getTag();
         auto const& tool = editor_toolbox::getTool(index);
+        if (tool.action == editor_toolbox::Action::GroupFinder) {
+            openGroupFinder();
+            return;
+        }
         if (tool.action == editor_toolbox::Action::TriggerGuide) {
             FLAlertLayer::create(
                 "TRIGGER GUIDE",
@@ -506,6 +626,35 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
                 fmt::format("This level contains {} objects.", allObjects ? allObjects->count() : 0),
                 "OK"
             )->show();
+            return;
+        }
+        if (action == editor_toolbox::Action::ObjectTypeInventory) {
+            std::unordered_map<int, int> objectCounts;
+            auto allObjects = m_editorLayer->getAllObjects();
+            if (allObjects) {
+                for (unsigned int i = 0; i < allObjects->count(); ++i) {
+                    if (auto object = typeinfo_cast<GameObject*>(allObjects->objectAtIndex(i))) {
+                        ++objectCounts[object->m_objectID];
+                    }
+                }
+            }
+            std::vector<std::pair<int, int>> objectTypes(objectCounts.begin(), objectCounts.end());
+            std::sort(objectTypes.begin(), objectTypes.end(), [](auto const& a, auto const& b) {
+                return a.second != b.second ? a.second > b.second : a.first < b.first;
+            });
+            std::string report = fmt::format("{} object type(s) found.\nMost common types:\n\n",
+                objectTypes.size());
+            int shown = 0;
+            for (auto const& [objectID, count] : objectTypes) {
+                if (shown == 18) {
+                    report += "\nRemaining types omitted.";
+                    break;
+                }
+                report += fmt::format("Object {}: {} placed\n", objectID, count);
+                ++shown;
+            }
+            if (objectTypes.empty()) report += "The level contains no objects.";
+            FLAlertLayer::create("OBJECT TYPE INVENTORY", report, "OK")->show();
             return;
         }
         if (action == editor_toolbox::Action::GroupInventory) {
@@ -742,6 +891,8 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
             case editor_toolbox::Action::GroupInventory:
             case editor_toolbox::Action::GroupAudit:
             case editor_toolbox::Action::ColorChannelAudit:
+            case editor_toolbox::Action::ObjectTypeInventory:
+            case editor_toolbox::Action::GroupFinder:
             case editor_toolbox::Action::SelectionBounds:
             case editor_toolbox::Action::TriggerGuide:
             case editor_toolbox::Action::BuildPlatform:
@@ -822,5 +973,5 @@ class $modify(EditorToolboxTriggerPopup, SetupTriggerPopup) {
 };
 
 $on_mod(Loaded) {
-    log::info("Editor Toolbox v0.3.0 loaded with {} catalog tools.", editor_toolbox::TOOLS.size());
+    log::info("Editor Toolbox v0.4.0 loaded with {} catalog tools.", editor_toolbox::TOOLS.size());
 }
