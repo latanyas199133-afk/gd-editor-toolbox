@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -48,7 +49,13 @@ namespace editor_toolbox {
         NudgeDown,
         LevelObjectCount,
         GroupInventory,
-        SelectionBounds
+        SelectionBounds,
+        GroupAudit,
+        ColorChannelAudit,
+        BuildPlatform,
+        BuildStairs,
+        BuildSpikeRun,
+        BuildTunnel
     };
 
     struct Tool {
@@ -62,7 +69,7 @@ namespace editor_toolbox {
         "SELECTION", "PLACEMENT", "TRIGGERS", "VISUALS", "WORKFLOW"
     };
 
-    constexpr std::array<Tool, 50> TOOLS = {{
+    constexpr std::array<Tool, 54> TOOLS = {{
         {Category::Selection, "Selection Count", "Count the currently selected objects.", Action::SelectionCount},
         {Category::Selection, "Align Left", "Align selected object centers to the leftmost object's X position.", Action::AlignLeft},
         {Category::Selection, "Align Center X", "Align selected object centers to the midpoint of the selection.", Action::AlignCenterX},
@@ -84,14 +91,18 @@ namespace editor_toolbox {
         {Category::Placement, "Snap to Grid", "Snap selected objects to the editor grid.", Action::SnapToGrid},
         {Category::Placement, "Nudge Left", "Move selected objects one grid cell to the left.", Action::NudgeLeft},
         {Category::Placement, "Nudge Right", "Move selected objects one grid cell to the right.", Action::NudgeRight},
+        {Category::Placement, "Build Platform", "Place a short, straight platform near the current editor view.", Action::BuildPlatform},
+        {Category::Placement, "Build Stairs", "Place a short staircase near the current editor view.", Action::BuildStairs},
+        {Category::Placement, "Build Spike Run", "Place a simple block-and-spike pattern near the current editor view.", Action::BuildSpikeRun},
+        {Category::Placement, "Build Tunnel", "Place a short tunnel pattern near the current editor view.", Action::BuildTunnel},
 
         {Category::Triggers, "Trigger Guide", "Explain common trigger settings in their setup popups.", Action::TriggerGuide},
         {Category::Triggers, "Group ID Finder", "Find and highlight objects that use a chosen Group ID.", Action::Planned},
         {Category::Triggers, "Group Names", "Assign readable names to Group IDs.", Action::Planned},
-        {Category::Triggers, "Group Usage Audit", "List groups that are unused or have no matching objects.", Action::Planned},
+        {Category::Triggers, "Group Usage Audit", "Find trigger target groups with no objects assigned to them.", Action::GroupAudit},
         {Category::Triggers, "Trigger Chain Map", "Show which trigger groups activate other trigger groups.", Action::Planned},
         {Category::Triggers, "Trigger Timing Ruler", "Compare trigger delays and durations in a section.", Action::Planned},
-        {Category::Triggers, "Color Channel Audit", "Find objects and triggers associated with a color channel.", Action::Planned},
+        {Category::Triggers, "Color Channel Audit", "List color channels currently used by level objects.", Action::ColorChannelAudit},
         {Category::Triggers, "Spawn Setup Checker", "Check common Spawn trigger configuration mistakes.", Action::Planned},
         {Category::Triggers, "Easing Reference", "Explain easing choices and their motion curves.", Action::Planned},
         {Category::Triggers, "Trigger Presets", "Save and insert reusable trigger configurations.", Action::Planned},
@@ -108,7 +119,7 @@ namespace editor_toolbox {
         {Category::Visuals, "Editor Minimap", "Navigate the full level from a compact overview.", Action::Planned},
 
         {Category::Workflow, "Level Object Count", "Count all objects in the open level.", Action::LevelObjectCount},
-        {Category::Workflow, "Group Inventory", "List Group IDs and how many objects use each one.", Action::GroupInventory},
+        {Category::Triggers, "Group Inventory", "List Group IDs and how many objects use each one.", Action::GroupInventory},
         {Category::Workflow, "Selection Bounds", "Show the selected objects' horizontal and vertical bounds.", Action::SelectionBounds},
         {Category::Placement, "Nudge Up", "Move selected objects one grid cell upward.", Action::NudgeUp},
         {Category::Placement, "Nudge Down", "Move selected objects one grid cell downward.", Action::NudgeDown},
@@ -136,6 +147,9 @@ namespace editor_toolbox {
         {1347, "FOLLOW TRIGGER", "Makes one group follow another.\n\nTarget Group ID chooses the follower. Follow Group ID chooses its target. X/Y Offset adjusts the spacing."},
         {1520, "SHAKE TRIGGER", "Shakes the screen when activated.\n\nStrength controls movement distance. Interval controls how often direction changes. Duration controls how long the shake lasts."},
         {2067, "SCALE TRIGGER", "Changes the size of objects assigned to a group.\n\nTarget Group ID chooses the objects. Scale sets the final size (1 is original size). Duration controls how long resizing takes."},
+        {747, "TELEPORT TRIGGER", "Moves a target group to a destination group.\n\nTarget Group ID chooses the objects to move. The destination is determined by the teleport target object. Use matching group IDs to connect the two."},
+        {1595, "TOUCH TRIGGER", "Activates when the player touches it.\n\nTarget Group ID chooses the group of triggers or objects to activate. Place it where the player can reach it, and test the level to confirm the trigger chain."},
+        {1616, "STOP TRIGGER", "Stops active trigger actions affecting a target group.\n\nTarget Group ID chooses the group whose active movement or effects should stop. It only affects actions that are currently running."},
     };
 
     constexpr int categoryIndex(Category category) {
@@ -194,6 +208,12 @@ namespace editor_toolbox {
             case Action::LevelObjectCount: return "Level Object Count";
             case Action::GroupInventory: return "Group Inventory";
             case Action::SelectionBounds: return "Selection Bounds";
+            case Action::GroupAudit: return "Group Usage Audit";
+            case Action::ColorChannelAudit: return "Color Channel Audit";
+            case Action::BuildPlatform: return "Build Platform";
+            case Action::BuildStairs: return "Build Stairs";
+            case Action::BuildSpikeRun: return "Build Spike Run";
+            case Action::BuildTunnel: return "Build Tunnel";
             case Action::Planned: return "Planned";
         }
         return "Tool";
@@ -445,7 +465,7 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
             FLAlertLayer::create(
                 "TRIGGER GUIDE",
                 "Open a supported trigger's edit popup and tap its INFO button for a plain-language explanation.\n\n"
-                "Currently covered: Color, Move, Pulse, Alpha, Toggle, Spawn, Rotate, Follow, Shake, and Scale.",
+                "Currently covered: Color, Move, Pulse, Alpha, Toggle, Spawn, Rotate, Follow, Shake, Scale, Teleport, Touch, and Stop.",
                 "OK"
             )->show();
             return;
@@ -462,6 +482,14 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
     }
 
     void runTool(editor_toolbox::Action action) {
+        if (action == editor_toolbox::Action::BuildPlatform ||
+            action == editor_toolbox::Action::BuildStairs ||
+            action == editor_toolbox::Action::BuildSpikeRun ||
+            action == editor_toolbox::Action::BuildTunnel) {
+            buildPattern(action);
+            return;
+        }
+
         auto objects = editor_toolbox::selectedObjects(this);
         if (action == editor_toolbox::Action::SelectionCount) {
             FLAlertLayer::create(
@@ -510,6 +538,70 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
             }
             if (groups.empty()) report += "No Group IDs are assigned to objects.";
             FLAlertLayer::create("GROUP INVENTORY", report, "OK")->show();
+            return;
+        }
+        if (action == editor_toolbox::Action::GroupAudit) {
+            std::set<int> objectGroups;
+            std::set<int> missingTargets;
+            int triggerCount = 0;
+            auto allObjects = m_editorLayer->getAllObjects();
+            if (allObjects) {
+                for (unsigned int i = 0; i < allObjects->count(); ++i) {
+                    auto object = typeinfo_cast<GameObject*>(allObjects->objectAtIndex(i));
+                    if (!object) continue;
+                    if (object->m_groups) {
+                        for (int groupIndex = 0; groupIndex < object->m_groupCount; ++groupIndex) {
+                            int groupID = (*object->m_groups)[groupIndex];
+                            if (groupID > 0) objectGroups.insert(groupID);
+                        }
+                    }
+                }
+                for (unsigned int i = 0; i < allObjects->count(); ++i) {
+                    auto object = typeinfo_cast<GameObject*>(allObjects->objectAtIndex(i));
+                    if (!object) continue;
+                    if (auto trigger = typeinfo_cast<EffectGameObject*>(object)) {
+                        int targetGroup = trigger->m_targetGroupID;
+                        if (targetGroup > 0) {
+                            ++triggerCount;
+                            if (!objectGroups.count(targetGroup)) missingTargets.insert(targetGroup);
+                        }
+                    }
+                }
+            }
+
+            std::string report = fmt::format("Scanned {} trigger target(s).\n\n",
+                triggerCount);
+            if (missingTargets.empty()) {
+                report += "No target groups were missing from object assignments.";
+            } else {
+                report += fmt::format("{} target group(s) have no assigned objects:\n",
+                    missingTargets.size());
+                for (int groupID : missingTargets) {
+                    report += fmt::format("Group {}\n", groupID);
+                }
+                report += "\nCheck these IDs before playtesting.";
+            }
+            FLAlertLayer::create("GROUP USAGE AUDIT", report, "OK")->show();
+            return;
+        }
+        if (action == editor_toolbox::Action::ColorChannelAudit) {
+            std::unordered_map<int, int> channelCounts;
+            auto allObjects = m_editorLayer->getAllObjects();
+            if (allObjects) {
+                for (unsigned int i = 0; i < allObjects->count(); ++i) {
+                    auto object = typeinfo_cast<GameObject*>(allObjects->objectAtIndex(i));
+                    if (object && object->m_targetColor > 0) ++channelCounts[object->m_targetColor];
+                }
+            }
+            std::vector<std::pair<int, int>> channels(channelCounts.begin(), channelCounts.end());
+            std::sort(channels.begin(), channels.end());
+            std::string report = fmt::format("{} non-default color channel(s) found.\n\n",
+                channels.size());
+            for (auto const& [channel, count] : channels) {
+                report += fmt::format("Channel {}: {} object(s)\n", channel, count);
+            }
+            if (channels.empty()) report += "No non-default color channels were found.";
+            FLAlertLayer::create("COLOR CHANNEL AUDIT", report, "OK")->show();
             return;
         }
         if (action == editor_toolbox::Action::SelectionBounds) {
@@ -648,8 +740,14 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
             }
             case editor_toolbox::Action::LevelObjectCount:
             case editor_toolbox::Action::GroupInventory:
+            case editor_toolbox::Action::GroupAudit:
+            case editor_toolbox::Action::ColorChannelAudit:
             case editor_toolbox::Action::SelectionBounds:
             case editor_toolbox::Action::TriggerGuide:
+            case editor_toolbox::Action::BuildPlatform:
+            case editor_toolbox::Action::BuildStairs:
+            case editor_toolbox::Action::BuildSpikeRun:
+            case editor_toolbox::Action::BuildTunnel:
                 break;
             case editor_toolbox::Action::Planned:
             case editor_toolbox::Action::SelectionCount:
@@ -659,6 +757,53 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
         FLAlertLayer::create(
             "EDITOR TOOLBOX",
             fmt::format("Applied {} to {} selected object(s).", editor_toolbox::actionName(action), objects.size()),
+            "OK"
+        )->show();
+    }
+
+    void buildPattern(editor_toolbox::Action pattern) {
+        auto visible = CCDirector::sharedDirector()->getWinSize();
+        auto anchor = m_editorLayer->convertToNodeSpace({
+            visible.width * .5f, visible.height * .5f
+        });
+        anchor = this->getGridSnappedPos(anchor);
+        float x0 = std::max(0.f, anchor.x - 105.f);
+        float y0 = anchor.y - 30.f;
+        int placed = 0;
+
+        auto put = [this, &placed](int objectID, float x, float y) {
+            if (this->createObject(objectID, {x, y})) ++placed;
+        };
+        switch (pattern) {
+            case editor_toolbox::Action::BuildPlatform:
+                for (int i = 0; i < 7; ++i) put(1, x0 + i * 30.f, y0);
+                break;
+            case editor_toolbox::Action::BuildStairs:
+                for (int i = 0; i < 6; ++i) put(1, x0 + i * 30.f, y0 + i * 30.f);
+                break;
+            case editor_toolbox::Action::BuildSpikeRun:
+                for (int i = 0; i < 7; ++i) {
+                    put(1, x0 + i * 30.f, y0 - 30.f);
+                    if (i == 1 || i == 3 || i == 5) put(8, x0 + i * 30.f, y0);
+                }
+                break;
+            case editor_toolbox::Action::BuildTunnel:
+                for (int i = 0; i < 7; ++i) {
+                    put(1, x0 + i * 30.f, y0 - 30.f);
+                    put(1, x0 + i * 30.f, y0 + 60.f);
+                }
+                break;
+            default:
+                return;
+        }
+
+        if (placed == 0) {
+            FLAlertLayer::create("EDITOR TOOLBOX", "No objects were placed. Confirm that the level is editable.", "OK")->show();
+            return;
+        }
+        FLAlertLayer::create(
+            "EDITOR TOOLBOX",
+            fmt::format("Placed {} objects. Inspect the pattern before saving; use Undo if needed.", placed),
             "OK"
         )->show();
     }
@@ -677,5 +822,5 @@ class $modify(EditorToolboxTriggerPopup, SetupTriggerPopup) {
 };
 
 $on_mod(Loaded) {
-    log::info("Editor Toolbox v0.1.0 loaded with {} catalog tools.", editor_toolbox::TOOLS.size());
+    log::info("Editor Toolbox v0.3.0 loaded with {} catalog tools.", editor_toolbox::TOOLS.size());
 }
