@@ -1,0 +1,12 @@
+{
+  "geode": "5.11.2",
+  "gd": {
+    "android": "2.2081"
+  },
+  "version": "v0.1.0",
+  "id": "latanyas199133-afk.editor-toolbox",
+  "name": "Editor Toolbox",
+  "developer": "latanyas199133-afk",
+  "description": "A searchable, expandable collection of Geometry Dash editor tools.",
+  "repository": "https://github.com/latanyas199133-afk/gd-editor-toolbox"
+}
