@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -592,7 +593,13 @@ class $modify(EditorToolboxEditorUI, EditorUI) {
                 break;
             }
             case editor_toolbox::Action::ResetRotation:
-                for (auto object : objects) object->setRotation(0.f);
+                for (auto object : objects) {
+                    float rotation = object->getRotation();
+                    if (std::abs(rotation) < .001f) continue;
+                    auto singleObject = CCArray::create();
+                    singleObject->addObject(object);
+                    this->rotateObjects(singleObject, -rotation, object->getPosition());
+                }
                 break;
             case editor_toolbox::Action::RotateClockwise:
             case editor_toolbox::Action::RotateCounterclockwise: {

@@ -1,4 +1,4 @@
-# Editor Toolbox v0.2.0
+# Editor Toolbox v0.2.1
 
 Editor Toolbox is a separate Geode mod for Geometry Dash 2.2081. Open its **TOOLBOX** button in the level editor to browse 50 tools across Selection, Placement, Triggers, Visuals, and Workflow. The redesigned panel has category tabs, search, paginated tool cards, and clear READY/SOON labels.
 
